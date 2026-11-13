@@ -149,7 +149,6 @@ This codebase is set up to be developed natively outside of docker as well as in
 
 Note:
 - This project doesn't look for contributions to this to cover additional dev setup environments from new contributors. If you are a regular contributor and you see ways to improve this, please reach out on Discord first.
-- Subtitles currently fail to load with `DJANGO_DEBUG=True`, that is due to incorrect `Content-Type` error set by Django's static file implementation. That's only if you run the Django dev server, Nginx sets the correct headers in the container.
 
 ### Native Instruction
 
@@ -176,7 +175,7 @@ DJANGO_DEBUG=True
 Then look at the container startup script `run.sh`, make sure all needed migrations and startup checks ran. To start the dev backend server from the same folder as `manage.py` run:
 
 ```bash
-python manage.py runserver
+uvicorn config.asgi:application --reload
 ```
 
 The backend will be available on [localhost:8000/api/](localhost:8000/api/).
@@ -215,7 +214,7 @@ You may find it nice to run everything inside of a VM for complete environment s
 ```bash
 ./deploy.sh test
 ```
-- The command above will call the docker build command with `--build-arg INSTALL_DEBUG=1` to install additional useful debug tools.
+
 - The `test` argument takes another optional argument to build for a specific architecture valid options are: `amd64`, `arm64` and `multi`, default is `amd64`.
 - This `deploy.sh` script is not meant to be universally usable for every possible environment but could serve as an idea on how to automatically rebuild containers to test changes - customize to your liking.
 
@@ -223,9 +222,14 @@ You may find it nice to run everything inside of a VM for complete environment s
 Additionally to the required services as listed in the example docker-compose file, the **Dev Tools** of [Kibana](https://www.elastic.co/guide/en/kibana/current/docker.html) are invaluable for running and testing Elasticsearch queries.
 
 **Quick start**  
-Generate your access token in Elasitcsearch:
+Generate your access token in Elasitcsearch, e.g. with curl:
+
+- set the URL
+- set username and password, e.g. elastic and verysecret here in the example
+
 ```bash
-bin/elasticsearch-service-tokens create elastic/kibana kibana
+curl -X POST -u elastic:verysecret \
+  http://localhost:9200/_security/service/elastic/kibana/credential/token/kibana-dev
 ```
 
 Example docker compose, use same version as for Elasticsearch:
@@ -242,19 +246,3 @@ services:
 ```
 
 If you want to run queries on the Elasticsearch container directly from your host with for example `curl` or something like *postman*, you might want to **publish** the port 9200 instead of just **exposing** it.
-
-**Persist Token**  
-The token will get stored in ES in the `config` folder, and not in the `data` folder. To persist the token between ES container rebuilds, you'll need to persist the config folder as an additional volume:
-
-1. Create the token as described above
-2. While the container is running, copy the current config folder out of the container, e.g.:
-```
-docker cp archivist-es:/usr/share/elasticsearch/config/ volume/es_config
-```
-3. Then stop all containers and mount this folder into the container as an additional volume:
-```yml
-- ./volume/es_config:/usr/share/elasticsearch/config
-```
-4. Start all containers back up.
-
-Now your token will persist between ES container rebuilds.
