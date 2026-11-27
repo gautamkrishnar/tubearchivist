@@ -6,8 +6,10 @@ functionality:
 - move to archive
 """
 
+import json
 import os
 import shutil
+import subprocess
 from datetime import datetime
 
 from appsettings.src.config import AppConfig
@@ -59,8 +61,9 @@ class VideoDownloader(DownloaderBase):
         """setup download queue in redis loop until no more items"""
         downloaded = 0
         failed = 0
+        attempted = set()
         while True:
-            video_data = self._get_next(auto_only)
+            video_data = self._get_next(auto_only, attempted)
             if self.task.is_stopped() or not video_data:
                 self._reset_auto()
                 break
@@ -70,6 +73,7 @@ class VideoDownloader(DownloaderBase):
 
             youtube_id = video_data["youtube_id"]
             channel_id = video_data["channel_id"]
+            attempted.add(youtube_id)
             print(f"{youtube_id}: Downloading video")
             self._notify(video_data, "Validate download format")
 
@@ -105,10 +109,12 @@ class VideoDownloader(DownloaderBase):
             [f"Processing {typ}: {title}", message], progress=progress
         )
 
-    def _get_next(self, auto_only):
+    def _get_next(self, auto_only, attempted=None):
         """get next item in queue"""
         must_list = [{"term": {"status": {"value": "pending"}}}]
-        must_not_list = [{"exists": {"field": "message"}}]
+        must_not_list = []
+        if attempted:
+            must_not_list.append({"terms": {"youtube_id": list(attempted)}})
         if auto_only:
             must_list.append({"term": {"auto_start": {"value": True}}})
 
@@ -213,6 +219,13 @@ class VideoDownloader(DownloaderBase):
         success, message = YtWrap(obs, self.config).download(youtube_id)
         if not success:
             self._handle_error(youtube_id, message)
+            return False
+
+        cached_file = os.path.join(dl_cache, f"{youtube_id}.mp4")
+        if os.path.exists(cached_file) and not self._check_stream_durations(cached_file, youtube_id):
+            print(f"{youtube_id}: partial download, keeping pending for retry")
+            os.remove(cached_file)
+            return False
 
         if self.obs["writethumbnail"]:
             # webp files don't get cleaned up automatically
@@ -225,8 +238,55 @@ class VideoDownloader(DownloaderBase):
         return success
 
     @staticmethod
+    def _check_stream_durations(file_path: str, youtube_id: str) -> bool:
+        """detect partial live replay downloads by comparing stream durations"""
+        cmd = [
+            "ffprobe", "-v", "quiet",
+            "-print_format", "json",
+            "-show_streams",
+            file_path,
+        ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            data = json.loads(result.stdout)
+        except Exception as err:
+            print(f"{youtube_id}: ffprobe duration check failed: {err}")
+            return True
+
+        durations: dict[str, float] = {}
+        for stream in data.get("streams", []):
+            codec_type = stream.get("codec_type")
+            duration = stream.get("duration")
+            if codec_type in ("video", "audio") and duration:
+                durations[codec_type] = float(duration)
+
+        if len(durations) < 2:
+            return True
+
+        video_dur = durations["video"]
+        audio_dur = durations["audio"]
+        if audio_dur == 0:
+            return True
+
+        ratio = video_dur / audio_dur
+        if ratio < 0.95:
+            print(
+                f"{youtube_id}: stream duration mismatch "
+                f"video={video_dur:.1f}s audio={audio_dur:.1f}s ratio={ratio:.2f}"
+            )
+            return False
+
+        return True
+
+    @staticmethod
     def _handle_error(youtube_id, message):
-        """store error message"""
+        """store error message — transient errors keep the video pending for auto-retry"""
+        transient = [
+            "This live event has ended",   # VOD still being processed by YouTube
+        ]
+        if any(t in message for t in transient):
+            print(f"{youtube_id}: transient error, keeping pending for retry: {message[:80]}")
+            return
         data = {"doc": {"message": message}}
         _, _ = ElasticWrap(f"ta_download/_update/{youtube_id}").post(data=data)
 

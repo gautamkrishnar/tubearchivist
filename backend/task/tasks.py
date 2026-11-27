@@ -119,13 +119,13 @@ def update_subscribed(self):
     name="download_pending",
     bind=True,
     base=BaseTask,
-    max_retries=3,
+    max_retries=None,
     default_retry_delay=10,
 )
 def download_pending(self, auto_only=False):
     """download latest pending videos"""
     manager = TaskManager()
-    if manager.is_pending(self):
+    if manager.is_pending(self, exclude_task_id=self.request.id):
         print(f"[task][{self.name}] download queue already running")
         self.send_progress(["Download Queue is already running."])
         return None
