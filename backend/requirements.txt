@@ -10,6 +10,7 @@ Django==6.0.9
 djangorestframework==3.18.3
 drf-spectacular==0.30.0
 Pillow==13.0.0
+packaging==26.4
 redis==7.4.1
 requests==2.34.2
 ryd-client==0.0.6
