@@ -32,13 +32,20 @@ class TaskManager:
         """get single task"""
         return TaskRedis().get_single(task_id)
 
-    def is_pending(self, task):
-        """check if task_name is pending, pass task object"""
+    def is_pending(self, task, exclude_task_id=None):
+        """check for another pending task with the same name"""
         tasks = self.get_tasks_by_name(task.name)
         if not tasks:
             return False
 
-        return bool([i for i in tasks if i.get("status") == "PENDING"])
+        return bool(
+            [
+                i
+                for i in tasks
+                if i.get("status") == "PENDING"
+                and i.get("task_id") != exclude_task_id
+            ]
+        )
 
     def is_stopped(self, task_id):
         """check if task_id has received STOP command"""
